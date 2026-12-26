@@ -6,20 +6,23 @@
 
 import { checkComment } from "./safety.js";
 
-const GEMINI_MODEL = process.env.GEMINI_MODEL || "gemini-3.7-flash";
-const GEMINI_ENDPOINT = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+// 最初に使うモデル。混んでいて返事が来ないときは、同じキーで使える別の Gemini（flash 系）に自動で切り替える
+// （2026-12-26 の試しで gemini-3.7-flash が 503・時間切ればかりで、1件も作れなかったため）
+const PREFERRED_MODEL = process.env.GEMINI_MODEL || "gemini-3.7-flash";
+const API_BASE = "https://generativelanguage.googleapis.com/v1beta";
+const MAX_MODELS = 4; // 試すモデルの数（最初のモデル＋予備3つ）
+const PASSES = 2; // モデルを一通り試してもだめなとき、少し待ってもう1周する
 
-const REQUEST_TIMEOUT_MS = 60_000; // 1回の問い合わせを待つ長さ（前は無制限＝5分で時間切れ）
-const MAX_ATTEMPTS = 3; // 時間切れ・混雑のときのやり直し回数
+const REQUEST_TIMEOUT_MS = 45_000; // 1回の問い合わせを待つ長さ（前は無制限＝5分で時間切れ）
 const MAX_REWRITES = 3; // 使えない言葉が入っていたときの書き直し回数
 const MIN_INTERVAL_MS = 6_500; // 無料枠の回数制限（1分あたり）に当たらないよう、問い合わせの間をあける
 
-// 考える量の設定。モデルが受け付けない場合は外して続ける。
-let useThinkingConfig = true;
+let models = null; // 試す順番（最初の問い合わせのときに、使えるモデルを Gemini に聞いて決める）
+const thinkingRejected = new Set(); // 「考える量」の指定を受け付けないモデル
 let lastCallAt = 0;
 let fatalError = null; // キーの間違いなど、やり直しても直らないエラー
-let failuresInRow = 0; // やり直しても返事が来なかった商品が続いた数
-const MAX_FAILURES_IN_ROW = 4; // これだけ続いたら Gemini が止まっているとみて、その日は打ち切る
+let failuresInRow = 0; // どのモデルでも返事が来なかった商品が続いた数
+const MAX_FAILURES_IN_ROW = 2; // これだけ続いたら Gemini 全体が止まっているとみて、その日は打ち切る
 
 // 毎回似た切り口にならないよう、商品ごとに切り口をランダムに選ぶ
 const ANGLES = [
@@ -73,56 +76,109 @@ function cleanText(text) {
     .trim();
 }
 
-// Gemini に1回分の文章を頼む（時間切れ・混雑ならやり直す）。
-// 返り値: 文章 / null（やり直しても作れなかった）
-async function callGemini(apiKey, prompt, itemCode) {
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const wait = lastCallAt + MIN_INTERVAL_MS - Date.now();
-    if (wait > 0) await sleep(wait);
-    lastCallAt = Date.now();
+// 版の数字（gemini-3.7-flash → 3.7）。数字の無い別名（gemini-flash-latest など）は 0
+function versionOf(name) {
+  const m = name.match(/^gemini-(\d+(?:\.\d+)?)/);
+  return m ? Number(m[1]) : 0;
+}
 
-    const generationConfig = { temperature: 0.9 };
-    if (useThinkingConfig) generationConfig.thinkingConfig = { thinkingLevel: "low" };
-
-    try {
-      const res = await fetch(GEMINI_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-
-      if (res.ok) {
-        const data = await res.json();
-        const parts = data.candidates?.[0]?.content?.parts ?? [];
-        const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
-        if (text) return text;
-        console.warn(`  紹介文が空だった(${itemCode}・${attempt}回目): ${data.candidates?.[0]?.finishReason ?? "理由不明"}`);
-        continue;
-      }
-
-      const body = await res.text().catch(() => "");
-      if (res.status === 400 && useThinkingConfig && /thinking/i.test(body)) {
-        // このモデルは「考える量」の指定を受け付けない → 外して同じ回をやり直す
-        console.warn("  Gemini が考える量の指定を受け付けないので外して続けます");
-        useThinkingConfig = false;
-        attempt--;
-        continue;
-      }
-      if (res.status === 429 || res.status >= 500) {
-        console.warn(`  Gemini が混雑(${res.status}・${itemCode}・${attempt}回目)。少し待ってやり直します`);
-        await sleep(attempt * 15_000);
-        continue;
-      }
-      // キーの間違い・権限など、やり直しても直らないもの
-      fatalError = `Gemini エラー ${res.status}: ${body.slice(0, 300)}`;
-      console.error(`  ${fatalError}`);
-      return null;
-    } catch (err) {
-      const reason = err?.name === "TimeoutError" ? `${REQUEST_TIMEOUT_MS / 1000}秒で返事が来ない` : err?.message;
-      console.warn(`  紹介文づくりに失敗(${itemCode}・${attempt}回目): ${reason}`);
-      await sleep(attempt * 5_000);
+// 使えるモデルを Gemini に聞いて、試す順番を決める（最初に使うモデル → 新しい版の flash 系）
+async function loadModels(apiKey) {
+  if (models) return models;
+  models = [PREFERRED_MODEL];
+  try {
+    const res = await fetch(`${API_BASE}/models?pageSize=1000`, {
+      headers: { "x-goog-api-key": apiKey },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const names = (data.models ?? [])
+        .filter((m) => (m.supportedGenerationMethods ?? []).includes("generateContent"))
+        .map((m) => String(m.name).replace(/^models\//, ""))
+        .filter((n) => n !== PREFERRED_MODEL)
+        .filter((n) => /^gemini-\d+(\.\d+)?-flash(-lite)?(-preview(-[\w-]+)?)?$/.test(n) || /^gemini-flash(-lite)?-latest$/.test(n));
+      const isPreview = (n) => (n.includes("preview") ? 1 : 0);
+      names.sort((a, b) => versionOf(b) - versionOf(a) || isPreview(a) - isPreview(b) || a.length - b.length);
+      models.push(...names);
+      models = models.slice(0, MAX_MODELS);
+    } else {
+      console.warn(`  使えるモデルの一覧を取れなかった(${res.status})。${PREFERRED_MODEL} だけで続けます`);
     }
+  } catch (err) {
+    console.warn(`  使えるモデルの一覧を取れなかった(${err?.message})。${PREFERRED_MODEL} だけで続けます`);
+  }
+  console.log(`  紹介文に使うモデルの順番: ${models.join(" → ")}`);
+  return models;
+}
+
+// 返事が来たモデルを先頭にする（次の商品からはそのモデルを最初に使う）
+function promote(model) {
+  if (models[0] !== model) {
+    models = [model, ...models.filter((m) => m !== model)];
+    console.log(`  これからは ${model} を最初に使います`);
+  }
+}
+
+// Gemini に1回分の文章を頼む（時間切れ・混雑なら別のモデルで試す）。
+// 返り値: 文章 / null（どのモデルでも作れなかった）
+async function callGemini(apiKey, prompt, itemCode) {
+  const list = [...(await loadModels(apiKey))];
+  for (let pass = 1; pass <= PASSES; pass++) {
+    for (let i = 0; i < list.length; i++) {
+      const model = list[i];
+      const wait = lastCallAt + MIN_INTERVAL_MS - Date.now();
+      if (wait > 0) await sleep(wait);
+      lastCallAt = Date.now();
+
+      const generationConfig = { temperature: 0.9 };
+      if (!thinkingRejected.has(model)) {
+        // 考える量を減らして速く返してもらう（2.x は thinkingBudget、3.x 以降は thinkingLevel）
+        generationConfig.thinkingConfig = /^gemini-2\./.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: "low" };
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/models/${model}:generateContent`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+          body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig }),
+          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          const parts = data.candidates?.[0]?.content?.parts ?? [];
+          const text = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
+          if (text) {
+            promote(model);
+            return text;
+          }
+          console.warn(`  紹介文が空だった(${model}・${itemCode}): ${data.candidates?.[0]?.finishReason ?? "理由不明"}`);
+          continue;
+        }
+
+        const body = await res.text().catch(() => "");
+        if (res.status === 400 && !thinkingRejected.has(model) && /thinking/i.test(body)) {
+          // このモデルは「考える量」の指定を受け付けない → 外して同じモデルでやり直す
+          thinkingRejected.add(model);
+          i--;
+          continue;
+        }
+        if (res.status === 429 || res.status === 404 || res.status >= 500) {
+          // 混雑・回数の上限・モデルが無い → 別のモデルへ
+          console.warn(`  ${model} が使えない(${res.status}・${itemCode})。別のモデルで試します`);
+          continue;
+        }
+        // キーの間違い・権限など、やり直しても直らないもの
+        fatalError = `Gemini エラー ${res.status}(${model}): ${body.slice(0, 300)}`;
+        console.error(`  ${fatalError}`);
+        return null;
+      } catch (err) {
+        const reason = err?.name === "TimeoutError" ? `${REQUEST_TIMEOUT_MS / 1000}秒で返事が来ない` : err?.message;
+        console.warn(`  ${model} で失敗(${itemCode}): ${reason}`);
+      }
+    }
+    if (pass < PASSES) await sleep(15_000);
   }
   return null;
 }
