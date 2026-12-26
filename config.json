@@ -1,14 +1,18 @@
 {
-  "genreId": "0",
-  "genreLabel": "総合",
   "period": "realtime",
-  "historySize": 60,
-  "poolSize": 6,
+  "historySize": 150,
   "referer": "https://x.com/",
-  "maxPoolDisplay": 30,
+  "maxPoolDisplay": 45,
+  "minPerGenre": 3,
+  "maxTriesPerGenre": 10,
   "trendingEnabled": true,
-  "trendingPoolSize": 2,
+  "trendingPerGenre": 1,
   "trendingRankJump": 5,
+  "genres": [
+    { "key": "cosme", "label": "コスメ", "icon": "💄", "hashtag": "コスメ", "genreIds": ["100939"] },
+    { "key": "life", "label": "生活", "icon": "🏠", "hashtag": "日用品", "genreIds": ["215783"] },
+    { "key": "kaden", "label": "電化製品", "icon": "🔌", "hashtag": "家電", "genreIds": ["562637"] }
+  ],
   "tcg": {
     "enabled": false,
     "genreLabel": "トレカ新着",

@@ -3,11 +3,12 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-import { fetchRanking, pickFreshItems, searchItems } from "./rakuten.js";
+import { fetchRanking, searchItems } from "./rakuten.js";
 import { formatTweet } from "./formatTweet.js";
 import { buildPoolEntry, mergePool } from "./pool.js";
 import { detectRisers, buildSnapshot } from "./trending.js";
-import { generateComment } from "./comment.js";
+import { generateComment, getFatalCommentError } from "./comment.js";
+import { checkItem, checkComment, isSafeName } from "./safety.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const configPath = path.join(__dirname, "..", "config.json");
@@ -26,140 +27,213 @@ async function loadJson(filePath, fallback) {
   }
 }
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// 紹介文づくり（Gemini）が遅い日でも、この時間を過ぎたら新しい候補を試すのをやめて保存へ進む
+const TIME_BUDGET_MS = 30 * 60 * 1000;
+const startedAt = Date.now();
+
+function shuffle(list) {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// 順位の記録は「楽天のジャンル番号ごと」に持つ（v2）。前の形（ジャンル1つだけの記録）は使わない
+function normalizeSnapshot(raw) {
+  if (raw && raw.version === 2 && raw.genres) return raw;
+  return { version: 2, genres: {} };
+}
+
 const DEFAULT_CONFIG = {
-  genreId: "0",
-  genreLabel: "総合",
   period: "realtime",
-  historySize: 60,
-  poolSize: 2,
+  historySize: 150,
   referer: "https://x.com/",
-  maxPoolDisplay: 20,
+  maxPoolDisplay: 45,
+  minPerGenre: 3,
+  maxTriesPerGenre: 10,
   trendingEnabled: true,
-  trendingPoolSize: 2,
+  trendingPerGenre: 1,
   trendingRankJump: 5,
+  genres: [{ key: "all", label: "総合", icon: "🏆", hashtag: "総合", genreIds: ["0"] }],
   tcg: { enabled: false, genreLabel: "トレカ新着", poolSize: 2, keywords: [] },
 };
 
 async function main() {
-  const config = await loadJson(configPath, DEFAULT_CONFIG);
+  const config = { ...DEFAULT_CONFIG, ...(await loadJson(configPath, {})) };
   const history = await loadJson(historyPath, []);
+  const historySet = new Set(history);
   const tcgHistory = await loadJson(tcgHistoryPath, []);
   const existingPool = await loadJson(poolPath, []);
-  const previousSnapshot = await loadJson(snapshotPath, {});
-
-  const rankingItems = await fetchRanking({
-    appId: process.env.RAKUTEN_APP_ID,
-    accessKey: process.env.RAKUTEN_ACCESS_KEY,
-    affiliateId: process.env.RAKUTEN_AFFILIATE_ID,
-    genreId: config.genreId,
-    period: config.period,
-    referer: config.referer,
-  });
-
-  // ① ランキング上位から、まだ提案していない商品をピック
-  const rankingPicks = pickFreshItems(rankingItems, history, config.poolSize ?? 2);
-
-  // ② 前回スナップショットと比較して、順位が急上昇した商品をピック(履歴で重複除外)
-  let trendingPicks = [];
-  if (config.trendingEnabled) {
-    const risers = detectRisers(rankingItems, previousSnapshot, {
-      minJump: config.trendingRankJump ?? 5,
-      maxResults: (config.trendingPoolSize ?? 2) + rankingPicks.length,
-    });
-    const alreadyPicked = new Set(rankingPicks.map((i) => i.itemCode));
-    trendingPicks = risers
-      .filter((i) => !history.includes(i.itemCode) && !alreadyPicked.has(i.itemCode))
-      .slice(0, config.trendingPoolSize ?? 2);
-  }
+  const previousSnapshot = normalizeSnapshot(await loadJson(snapshotPath, {}));
+  const nextSnapshot = { version: 2, genres: { ...previousSnapshot.genres } };
 
   const dryRun = process.env.DRY_RUN === "true";
   const geminiApiKey = process.env.GEMINI_API_KEY;
+  // 手元でジャンル選び・危ない商品の除外だけを試すとき用（DRY_RUN のときだけ）。本番では使えない
+  const stubComment = dryRun && !geminiApiKey;
+  if (!geminiApiKey && !dryRun) {
+    throw new Error("GEMINI_API_KEY が設定されていません（紹介文は必ず付ける方針なので、キーが無いと投稿案を作れません）");
+  }
+  if (stubComment) console.log("(GEMINI_API_KEY が無いので、試し用の仮の紹介文で動かします)");
 
-  // AIコメント生成はレート制限に配慮して1件ずつ順番に呼ぶ
-  async function buildEntry(item, source, genreLabel = config.genreLabel) {
-    const comment = await generateComment({ apiKey: geminiApiKey, item });
-    return buildPoolEntry(item, formatTweet(item, genreLabel, comment), source, comment);
+  const auth = {
+    appId: process.env.RAKUTEN_APP_ID,
+    accessKey: process.env.RAKUTEN_ACCESS_KEY,
+    affiliateId: process.env.RAKUTEN_AFFILIATE_ID,
+    referer: config.referer,
+  };
+
+  const minPerGenre = config.minPerGenre;
+  const pickedCodes = new Set();
+  const newEntries = [];
+  const shortages = [];
+
+  async function makeComment(item, genreLabel) {
+    if (stubComment) return `（試し用の仮の紹介文）${genreLabel}の人気商品です。`;
+    return generateComment({ apiKey: geminiApiKey, item, genreLabel });
   }
 
-  const rankingEntries = [];
-  for (const item of rankingPicks) {
-    rankingEntries.push(await buildEntry(item, "ranking"));
-  }
-  const trendingEntries = [];
-  for (const item of trendingPicks) {
-    trendingEntries.push(await buildEntry(item, "trending"));
+  // ① ジャンル（コスメ・生活・電化製品）ごとに、ランキングから最低 minPerGenre 件をランダムに選ぶ
+  for (const genre of config.genres) {
+    console.log(`\n=== ${genre.label} ===`);
+    const items = [];
+    const risers = [];
+    for (const genreId of genre.genreIds) {
+      try {
+        const ranking = await fetchRanking({ ...auth, genreId, period: config.period });
+        if (config.trendingEnabled) {
+          risers.push(
+            ...detectRisers(ranking, previousSnapshot.genres[genreId], {
+              minJump: config.trendingRankJump,
+              maxResults: ranking.length,
+            })
+          );
+        }
+        nextSnapshot.genres[genreId] = buildSnapshot(ranking);
+        items.push(...ranking);
+      } catch (err) {
+        console.error(`ランキングの取得に失敗(ジャンル ${genreId}):`, err.message);
+      }
+      await sleep(1200); // 楽天APIの回数制限（1秒に1回）に合わせる
+    }
+
+    // 危ない商品を外す
+    const unique = [...new Map(items.map((item) => [item.itemCode, item])).values()];
+    const safe = [];
+    for (const item of unique) {
+      const result = checkItem(item);
+      if (result.safe) safe.push(item);
+      else console.log(`  除外(${result.reason}): ${item.itemName.slice(0, 40)}`);
+    }
+
+    // 候補の順番: 急上昇（まだ出していない物）→ まだ出していない物をランダム → 足りなければ前に出した物をランダム
+    const safeCodes = new Set(safe.map((item) => item.itemCode));
+    const trending = risers
+      .filter((item) => safeCodes.has(item.itemCode) && !historySet.has(item.itemCode))
+      .slice(0, config.trendingPerGenre);
+    const trendingCodes = new Set(trending.map((item) => item.itemCode));
+    const fresh = shuffle(safe.filter((item) => !historySet.has(item.itemCode) && !trendingCodes.has(item.itemCode)));
+    const filler = shuffle(safe.filter((item) => historySet.has(item.itemCode)));
+    const candidates = [
+      ...trending.map((item) => ({ item, source: "trending" })),
+      ...fresh.map((item) => ({ item, source: "ranking" })),
+      ...filler.map((item) => ({ item, source: "ranking" })),
+    ];
+
+    let picked = 0;
+    let tries = 0;
+    for (const { item, source } of candidates) {
+      if (picked >= minPerGenre || tries >= config.maxTriesPerGenre || getFatalCommentError()) break;
+      if (Date.now() - startedAt > TIME_BUDGET_MS) {
+        console.warn(`  ${TIME_BUDGET_MS / 60000}分を過ぎたので、ここで打ち切ります`);
+        break;
+      }
+      if (pickedCodes.has(item.itemCode)) continue;
+      tries++;
+      const comment = await makeComment(item, genre.label);
+      if (!comment) {
+        console.warn(`  紹介文が作れなかったので次の候補へ: ${item.itemName.slice(0, 30)}`);
+        continue;
+      }
+      const tweetText = formatTweet(item, genre.hashtag || genre.label, comment);
+      newEntries.push(buildPoolEntry(item, tweetText, source, comment, genre));
+      pickedCodes.add(item.itemCode);
+      picked++;
+      console.log(`  ○ ${source === "trending" ? "📈" : "  "} ${item.itemName.slice(0, 30)}…\n      💬 ${comment}`);
+    }
+    if (picked < minPerGenre) shortages.push(`${genre.label} ${picked}/${minPerGenre}件`);
   }
 
-  // ③ ポケモンカード・ワンピースカードなどのTCG予約・新着情報をキーワード検索で発掘。
-  // 楽天の商品検索APIには「発売日順」ソートが無いため、更新時刻の新しい順で近似的に拾う
-  // (100%の精度ではない)。キーワードを順番に試し、まだ提案していない商品が見つかり次第採用する。
+  // ② トレカ新着（いまは止めている。config.json の tcg.enabled）
   const tcgConfig = config.tcg || {};
-  const tcgPicks = [];
+  const tcgEntries = [];
   if (tcgConfig.enabled && (tcgConfig.keywords ?? []).length > 0) {
     const seen = new Set(tcgHistory);
     for (const keyword of tcgConfig.keywords) {
-      if (tcgPicks.length >= (tcgConfig.poolSize ?? 2)) break;
+      if (tcgEntries.length >= (tcgConfig.poolSize ?? 2)) break;
       try {
-        const items = await searchItems({
-          appId: process.env.RAKUTEN_APP_ID,
-          accessKey: process.env.RAKUTEN_ACCESS_KEY,
-          affiliateId: process.env.RAKUTEN_AFFILIATE_ID,
-          keyword,
-          sort: "-updateTimestamp",
-          hits: 10,
-          referer: config.referer,
-        });
+        const items = await searchItems({ ...auth, keyword, sort: "-updateTimestamp", hits: 10 });
         const fresh = items.find(
-          (item) => !seen.has(item.itemCode) && !tcgPicks.some((p) => p.itemCode === item.itemCode)
+          (item) => checkItem(item).safe && !seen.has(item.itemCode) && !pickedCodes.has(item.itemCode)
         );
-        if (fresh) tcgPicks.push(fresh);
+        if (!fresh) continue;
+        const label = tcgConfig.genreLabel || "トレカ新着";
+        const comment = await makeComment(fresh, label);
+        if (!comment) continue;
+        tcgEntries.push(buildPoolEntry(fresh, formatTweet(fresh, label, comment), "tcg", comment));
+        pickedCodes.add(fresh.itemCode);
       } catch (err) {
         console.error(`TCG検索エラー(キーワード「${keyword}」):`, err.message);
       }
+      await sleep(1200);
     }
   }
-  const tcgEntries = [];
-  for (const item of tcgPicks) {
-    tcgEntries.push(await buildEntry(item, "tcg", tcgConfig.genreLabel || "トレカ新着"));
-  }
 
-  const newEntries = [...rankingEntries, ...trendingEntries, ...tcgEntries];
-
-  console.log(`----- ${newEntries.length}件の投稿案(ランキング${rankingEntries.length}・急上昇${trendingEntries.length}・TCG${tcgEntries.length}) -----`);
-  const sourceTags = { trending: "📈急上昇", tcg: "🃏TCG", ranking: "🏆ランキング" };
-  for (const entry of newEntries) {
-    const tags = [sourceTags[entry.source] ?? "🏆ランキング", entry.onSale ? `🔥${entry.saleLabel}` : null]
-      .filter(Boolean)
-      .join(" ");
-    console.log(`- [${entry.price}円] ${tags} ${entry.name.slice(0, 30)}...`);
-  }
+  // 並びもランダムに（ボードでジャンルが固まらないように）
+  const allNew = shuffle([...newEntries, ...tcgEntries]);
+  console.log(`\n----- ${allNew.length}件の投稿案 -----`);
 
   if (dryRun) {
-    console.log("(DRY_RUN=true のためpool.json・スナップショットの更新はスキップしました)");
-    return;
+    console.log("(DRY_RUN=true のためpool.json・記録の更新はスキップしました)");
+  } else {
+    await writeFile(snapshotPath, JSON.stringify(nextSnapshot, null, 2) + "\n", "utf-8");
+
+    // 前からある投稿案のうち、危ない商品・紹介文の無いもの・使えない言葉の入った紹介文は外す
+    const keepExisting = (entry) => entry.comment && isSafeName(entry.name) && checkComment(entry.comment).ok;
+    const removed = existingPool.filter((entry) => !keepExisting(entry));
+    if (removed.length > 0) console.log(`前の投稿案から ${removed.length}件を外しました（危ない商品・紹介文なし など）`);
+    const updatedPool = mergePool(existingPool, allNew, config.maxPoolDisplay, keepExisting);
+    await mkdir(path.dirname(poolPath), { recursive: true });
+    await writeFile(poolPath, JSON.stringify(updatedPool, null, 2) + "\n", "utf-8");
+    console.log(`pool.json を更新しました(${updatedPool.length}件)`);
+
+    const newCodes = newEntries.map((entry) => entry.itemCode);
+    const updatedHistory = [...newCodes, ...history]
+      .filter((code, idx, arr) => arr.indexOf(code) === idx)
+      .slice(0, config.historySize);
+    await writeFile(historyPath, JSON.stringify(updatedHistory, null, 2) + "\n", "utf-8");
+
+    // TCG(トレカ)分はジャンルが全く異なるので、通常ランキングの履歴とは別ファイルで重複管理する
+    const updatedTcgHistory = [...tcgEntries.map((entry) => entry.itemCode), ...tcgHistory]
+      .filter((code, idx, arr) => arr.indexOf(code) === idx)
+      .slice(0, tcgConfig.historySize ?? 60);
+    await writeFile(tcgHistoryPath, JSON.stringify(updatedTcgHistory, null, 2) + "\n", "utf-8");
   }
 
-  await writeFile(snapshotPath, JSON.stringify(buildSnapshot(rankingItems), null, 2) + "\n", "utf-8");
-
-  const updatedPool = mergePool(existingPool, newEntries, config.maxPoolDisplay ?? 20);
-  await mkdir(path.dirname(poolPath), { recursive: true });
-  await writeFile(poolPath, JSON.stringify(updatedPool, null, 2) + "\n", "utf-8");
-  console.log(`pool.json を更新しました(${updatedPool.length}件)`);
-
-  const historySize = config.historySize ?? 60;
-  const newCodes = [...rankingEntries, ...trendingEntries].map((entry) => entry.itemCode);
-  const updatedHistory = [...newCodes, ...history]
-    .filter((code, idx, arr) => arr.indexOf(code) === idx)
-    .slice(0, historySize);
-  await writeFile(historyPath, JSON.stringify(updatedHistory, null, 2) + "\n", "utf-8");
-
-  // TCG(トレカ)分はジャンルが全く異なるので、通常ランキングの履歴とは別ファイルで重複管理する
-  const tcgHistorySize = tcgConfig.historySize ?? 60;
-  const newTcgCodes = tcgEntries.map((entry) => entry.itemCode);
-  const updatedTcgHistory = [...newTcgCodes, ...tcgHistory]
-    .filter((code, idx, arr) => arr.indexOf(code) === idx)
-    .slice(0, tcgHistorySize);
-  await writeFile(tcgHistoryPath, JSON.stringify(updatedTcgHistory, null, 2) + "\n", "utf-8");
+  // 件数が足りない日は、作れた分を保存して知らせだけ出す。
+  // 1件も作れなかったときだけ「失敗」にする（GitHub からメールが届いて気づける）。
+  // ※ 失敗にすると、その後の保存の手順が動かないため（.github/workflows/daily-post.yml）
+  const fatal = getFatalCommentError();
+  if (fatal) console.error(`紹介文が作れません: ${fatal}`);
+  if (shortages.length > 0) console.warn(`件数が足りないジャンルがあります: ${shortages.join(" / ")}`);
+  if (allNew.length === 0) {
+    console.error("投稿案を1件も作れませんでした");
+    process.exitCode = 1;
+  }
 }
 
 main().catch((err) => {

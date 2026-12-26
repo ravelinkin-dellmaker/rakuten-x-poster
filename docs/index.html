@@ -262,7 +262,9 @@
 
 <div class="tabs" id="tabs">
   <button class="tab active" data-filter="all">すべて</button>
-  <button class="tab" data-filter="ranking">🏆 ランキング</button>
+  <button class="tab" data-filter="genre:cosme">💄 コスメ</button>
+  <button class="tab" data-filter="genre:life">🏠 生活</button>
+  <button class="tab" data-filter="genre:kaden">🔌 電化製品</button>
   <button class="tab" data-filter="sale">🔥 セール</button>
   <button class="tab" data-filter="trending">📈 急上昇</button>
 </div>
@@ -278,6 +280,8 @@
 <script>
 (function () {
   const DONE_KEY = "rakuten-x-poster:done";
+  // ジャンルのバッジの絵（config.json の genres と合わせる）
+  const GENRE_ICONS = { cosme: "💄", life: "🏠", kaden: "🔌" };
   // 「投稿済み」状態をスマホ・PCなど複数端末で共有するための小さなAPI(Cloudflare Workers + KV)。
   const DONE_API = "https://rakuten-x-poster-done-api.dellmaker.workers.dev/done";
 
@@ -374,6 +378,7 @@
         .filter((item) => {
           if (currentFilter === "all") return true;
           if (currentFilter === "sale") return item.onSale;
+          if (currentFilter.startsWith("genre:")) return item.genre === currentFilter.slice(6);
           return item.source === currentFilter;
         });
 
@@ -390,12 +395,13 @@
         const reviewMeta = item.reviewAverage
           ? `${renderStars(item.reviewAverage)} (${item.reviewCount ?? 0}件)`
           : "";
-        const sourceBadge =
-          item.source === "trending" ? '<span class="badge badge-trending">📈 急上昇</span>'
+        const genreBadge = GENRE_ICONS[item.genre]
+          ? `<span class="badge badge-ranking">${GENRE_ICONS[item.genre]} ${escapeHtml(item.genreLabel || "")}</span>`
           : item.source === "tcg" ? '<span class="badge badge-tcg">🃏 TCG新着</span>'
           : '<span class="badge badge-ranking">🏆 ランキング</span>';
         const badges = [
-          sourceBadge,
+          genreBadge,
+          item.source === "trending" ? '<span class="badge badge-trending">📈 急上昇</span>' : "",
           item.onSale ? `<span class="badge badge-sale">🔥 ${escapeHtml(item.saleLabel || "セール中")}</span>` : "",
         ].filter(Boolean).join("");
         return `

@@ -46,11 +46,14 @@ function extractPlainUrl(url) {
   }
 }
 
-export function buildPoolEntry(item, tweetText, source = "ranking", comment = null) {
+export function buildPoolEntry(item, tweetText, source = "ranking", comment = null, genre = null) {
   const price = Number(item.itemPrice);
   const { onSale, saleLabel } = detectSale(item);
   return {
     itemCode: item.itemCode,
+    // ジャンル（コスメ・生活・電化製品）。Webアプリのタブとバッジに使う
+    genre: genre?.key ?? null,
+    genreLabel: genre?.label ?? null,
     name: item.itemName,
     price: Number.isFinite(price) ? price : null,
     url: item.affiliateUrl || item.itemUrl,
@@ -77,9 +80,10 @@ export function buildPoolEntry(item, tweetText, source = "ranking", comment = nu
  * プール末尾に積み上がるようにするための挙動(重複除外だと、既にプールに残っている
  * 間は新エントリが弾かれて件数が増えない問題があった)。
  */
-export function mergePool(existingPool, newEntries, maxSize) {
+export function mergePool(existingPool, newEntries, maxSize, keepExisting = () => true) {
   const newCodes = new Set(newEntries.map((e) => e.itemCode));
-  const remaining = existingPool.filter((e) => !newCodes.has(e.itemCode));
+  // keepExisting: 前からある投稿案を残すかどうか（危ない商品・紹介文の無いものを外すのに使う）
+  const remaining = existingPool.filter((e) => !newCodes.has(e.itemCode) && keepExisting(e));
   const merged = [...remaining, ...newEntries];
   return merged.slice(-maxSize);
 }

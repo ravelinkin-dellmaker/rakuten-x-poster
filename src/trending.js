@@ -7,6 +7,9 @@
  */
 export function detectRisers(currentItems, previousSnapshot, { minJump = 5, maxResults = 2 } = {}) {
   const risers = [];
+  // 前回の記録が無い（初回・ジャンルを変えた直後）は比べられないので、急上昇は無しにする
+  // （そうしないと全商品が「新規ランクイン＝急上昇」になってしまう）
+  if (!previousSnapshot || Object.keys(previousSnapshot).length === 0) return [];
 
   for (const item of currentItems) {
     const prev = previousSnapshot[item.itemCode];
