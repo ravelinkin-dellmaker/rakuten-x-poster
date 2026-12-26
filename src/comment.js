@@ -37,6 +37,12 @@ const ANGLES = [
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// 日本時間の今日（例: 2026年12月26日）
+function todayJst() {
+  const d = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return `${d.getUTCFullYear()}年${d.getUTCMonth() + 1}月${d.getUTCDate()}日`;
+}
+
 function pickRandom(list) {
   return list[Math.floor(Math.random() * list.length)];
 }
@@ -52,6 +58,7 @@ function buildPrompt(item, genreLabel, bannedWords) {
     "- 薬機法・景品表示法を守る。効果・効能（効く・治る・改善・予防・美白・シワ・痩せる など）や医薬品のような言い方、「最安」「No.1」「絶対」「必ず」のような言い切り・大げさな言い方はしない",
     "- 値段・割引・クーポン・ポイント・セール・期限には触れない（投稿するときには変わっているため）",
     "- 書いてよいのは、商品情報にある特徴・使う場面・レビュー評価の高さだけ",
+    `- 今日は${todayJst()}。季節や行事に触れるなら、今の時期に合うものだけにする`,
   ];
   if (bannedWords.length > 0) {
     lines.push(`- 前の案には使えない言葉（${bannedWords.join("・")}）が入っていました。これらを使わずに書き直す`);
