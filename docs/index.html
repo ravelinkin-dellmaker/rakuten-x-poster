@@ -249,13 +249,106 @@
   :root[data-theme="dark"] .badge-trending { background: #1c2b3a; color: #7ab0e0; }
   :root[data-theme="dark"] .badge-sale { background: #3a2a18; color: #e0a15e; }
   :root[data-theme="dark"] .badge-tcg { background: #2a2038; color: #b89ae8; }
+
+  /* おまかせ投稿 */
+  .pick {
+    max-width: 640px;
+    margin: 0 auto 18px;
+    background: var(--card-bg);
+    border: 2px solid var(--accent);
+    border-radius: 16px;
+    padding: 14px;
+  }
+  .pick-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-weight: 700;
+    margin-bottom: 10px;
+  }
+  .pick-count {
+    font-size: 0.8rem;
+    font-weight: 400;
+    color: var(--text-sub);
+  }
+  .pick-body {
+    display: flex;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .pick-body img {
+    width: 96px;
+    height: 96px;
+    object-fit: cover;
+    border-radius: 10px;
+    background: var(--border);
+    flex-shrink: 0;
+  }
+  .pick-body .item-name { -webkit-line-clamp: 2; }
+  .pick-empty {
+    color: var(--text-sub);
+    font-size: 0.85rem;
+    padding: 6px 0;
+  }
+  .pick-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .pick-actions[hidden] { display: none; }
+  .btn-post {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #000;
+    color: #fff;
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 1rem;
+    padding: 12px 16px;
+    border-radius: 999px;
+  }
+  .btn-shuffle {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 12px 16px;
+    font-size: 0.85rem;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .btn-post { background: #f1ece2; color: #000; }
+  }
+  :root[data-theme="dark"] .btn-post { background: #f1ece2; color: #000; }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    background: #2f2a24;
+    color: #fff;
+    border-radius: 999px;
+    padding: 8px 8px 8px 18px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    z-index: 10;
+  }
+  .toast[hidden] { display: none; }
+  .toast button {
+    white-space: nowrap;
+    background: #fff;
+    color: #2f2a24;
+  }
 </style>
 </head>
 <body>
 <header>
   <div>
     <h1>🏆 楽天おすすめ投稿ボード</h1>
-    <div class="sub">𝕏はワンタップで投稿画面が開くよ。ROOMは自動入力ができないので「🛋️ ROOM用にコピー」→ROOMアプリの投稿画面にURLを貼り付けてね → 終わったら「投稿済み」を押してね(スマホ・PC間で共有されるよ)</div>
+    <div class="sub">「𝕏 で投稿する」→ Xの画面で「ポスト」を押すだけ。投稿済みの印は自動で付くよ(スマホ・PC間で共有)。ROOMは「🛋️ ROOM用にコピー」→ROOMアプリに貼り付けて、「投稿済みにする」を押してね</div>
   </div>
   <a class="btn-dashboard" href="https://affiliate.rakuten.co.jp/report/" target="_blank" rel="noopener">📊 成果を見る</a>
 </header>
@@ -267,6 +360,24 @@
   <button class="tab" data-filter="genre:kaden">🔌 電化製品</button>
   <button class="tab" data-filter="sale">🔥 セール</button>
   <button class="tab" data-filter="trending">📈 急上昇</button>
+</div>
+
+<!-- おまかせ投稿：まだ投稿していない商品からランダムに1つ選び、押すだけで投稿画面が開く -->
+<section class="pick" id="pick">
+  <div class="pick-head">
+    <span id="pickTitle">🎲 おまかせ投稿</span>
+    <span class="pick-count" id="pickCount"></span>
+  </div>
+  <div class="pick-body" id="pickBody"></div>
+  <div class="pick-actions" id="pickActions">
+    <a class="btn-post" id="pickPost" href="#" target="_blank" rel="noopener">𝕏 で投稿する</a>
+    <button type="button" class="btn-shuffle" id="pickShuffle">🎲 ほかの商品</button>
+  </div>
+</section>
+
+<div class="toast" id="toast" hidden>
+  <span>✅ 投稿済みにしたよ</span>
+  <button type="button" id="toastUndo">↩️ 戻す</button>
 </div>
 
 <div class="toggle-done">
@@ -324,6 +435,8 @@
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ itemCode, action }),
+      // Xの画面へ切り替わってこのページが裏に回っても、送信を最後まで続ける
+      keepalive: true,
     }).catch((e) => {
       console.warn("サーバーへの同期に失敗した(この端末内では反映済み)", e);
     });
@@ -350,6 +463,23 @@
     return `${body} #PR\n${url}`;
   }
 
+  // 投稿文が入った X の投稿画面のURL(押すのは本人。自動では投稿しない)
+  function xIntentUrl(item) {
+    return `https://x.com/intent/post?text=${encodeURIComponent(item.tweetText)}`;
+  }
+
+  function randomOf(arr) {
+    return arr[Math.floor(Math.random() * arr.length)];
+  }
+
+  const FILTER_LABELS = {
+    "genre:cosme": "💄 コスメ",
+    "genre:life": "🏠 生活",
+    "genre:kaden": "🔌 電化製品",
+    sale: "🔥 セール",
+    trending: "📈 急上昇",
+  };
+
   async function main() {
     const list = document.getElementById("list");
     const showDoneCheckbox = document.getElementById("showDone");
@@ -364,10 +494,132 @@
       pool = await res.json();
     } catch (e) {
       list.innerHTML = '<div class="empty">まだ投稿案がありません。GitHub Actionsの初回実行を待ってね。</div>';
+      document.getElementById("pick").hidden = true;
       return;
     }
 
     doneSet = await loadDoneSet();
+
+    function matchesFilter(item) {
+      if (currentFilter === "all") return true;
+      if (currentFilter === "sale") return item.onSale;
+      if (currentFilter.startsWith("genre:")) return item.genre === currentFilter.slice(6);
+      return item.source === currentFilter;
+    }
+
+    // ---- おまかせ投稿 ----
+    const pickTitle = document.getElementById("pickTitle");
+    const pickCount = document.getElementById("pickCount");
+    const pickBody = document.getElementById("pickBody");
+    const pickActions = document.getElementById("pickActions");
+    const pickPost = document.getElementById("pickPost");
+    const pickShuffle = document.getElementById("pickShuffle");
+    const toast = document.getElementById("toast");
+    const toastUndo = document.getElementById("toastUndo");
+    let pickedCode = null;
+    let lastGenre = null; // 前に投稿したジャンル(同じジャンルが続かないようにする)
+    let lastDoneCode = null;
+    let toastTimer = null;
+
+    function pickCandidates() {
+      return pool.filter((item) => !doneSet.has(item.itemCode) && matchesFilter(item));
+    }
+
+    // まだ投稿していない商品からランダムに1つ。「すべて」のときは、まずジャンルを
+    // ランダムに選んでから商品を選ぶ(件数の多いジャンルに偏らない)。
+    function pickNext(excludeCode) {
+      let cands = pickCandidates();
+      if (excludeCode && cands.length > 1) cands = cands.filter((i) => i.itemCode !== excludeCode);
+      if (cands.length === 0) {
+        pickedCode = null;
+        return;
+      }
+      if (currentFilter !== "all") {
+        pickedCode = randomOf(cands).itemCode;
+        return;
+      }
+      const groups = {};
+      for (const item of cands) (groups[item.genre || "other"] ||= []).push(item);
+      let keys = Object.keys(groups);
+      if (keys.length > 1 && lastGenre) keys = keys.filter((k) => k !== lastGenre);
+      pickedCode = randomOf(groups[randomOf(keys)]).itemCode;
+    }
+
+    function renderPick() {
+      const cands = pickCandidates();
+      const item = pool.find((p) => p.itemCode === pickedCode);
+      pickTitle.textContent = currentFilter === "all"
+        ? "🎲 おまかせ投稿"
+        : `🎲 おまかせ投稿(${FILTER_LABELS[currentFilter] || ""})`;
+      pickCount.textContent = cands.length ? `残り ${cands.length}件` : "";
+      if (!item) {
+        pickBody.innerHTML = '<div class="pick-empty">まだ投稿していない商品はもう無いよ。毎晩9時ごろに新しい商品が入るよ。</div>';
+        pickActions.hidden = true;
+        return;
+      }
+      pickActions.hidden = false;
+      pickShuffle.disabled = cands.length < 2;
+      pickPost.href = xIntentUrl(item);
+      const img = item.image ? `<img src="${escapeHtml(item.image)}" alt="" />` : "";
+      const genre = GENRE_ICONS[item.genre]
+        ? `<span class="badge badge-ranking">${GENRE_ICONS[item.genre]} ${escapeHtml(item.genreLabel || "")}</span>`
+        : "";
+      pickBody.innerHTML = `
+        ${img}
+        <div class="card-body">
+          <div class="badges">${genre}</div>
+          ${item.comment ? `<p class="ai-comment">💬 ${escapeHtml(item.comment)}</p>` : ""}
+          <p class="item-name">${escapeHtml(item.name)}</p>
+          <div class="meta"><span class="price">${item.price ? item.price.toLocaleString("ja-JP") + "円" : ""}</span></div>
+        </div>
+      `;
+    }
+
+    // Xの投稿画面を開いたら投稿済みにする(下に「戻す」を出す)
+    function markPosted(code) {
+      if (doneSet.has(code)) return;
+      doneSet.add(code);
+      saveLocalDoneSet(doneSet);
+      syncDone(code, "done");
+      const entry = pool.find((p) => p.itemCode === code);
+      lastGenre = entry?.genre || "other";
+      lastDoneCode = code;
+      toast.hidden = false;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
+    }
+
+    // リンクの移動先が決まったあとで画面を書き換える(押した瞬間に書き換えると、別の商品が開いてしまうため)
+    function afterOpen(code) {
+      setTimeout(() => {
+        markPosted(code);
+        if (pickedCode === code || doneSet.has(pickedCode)) pickNext();
+        renderPick();
+        render();
+      }, 300);
+    }
+
+    pickPost.addEventListener("click", () => {
+      if (pickedCode) afterOpen(pickedCode);
+    });
+
+    pickShuffle.addEventListener("click", () => {
+      pickNext(pickedCode);
+      renderPick();
+    });
+
+    toastUndo.addEventListener("click", () => {
+      if (!lastDoneCode) return;
+      doneSet.delete(lastDoneCode);
+      saveLocalDoneSet(doneSet);
+      syncDone(lastDoneCode, "undo");
+      const back = pool.find((p) => p.itemCode === lastDoneCode);
+      if (back && matchesFilter(back)) pickedCode = lastDoneCode;
+      lastDoneCode = null;
+      toast.hidden = true;
+      renderPick();
+      render();
+    });
 
     function render() {
       const showDone = showDoneCheckbox.checked;
@@ -375,12 +627,7 @@
         .slice()
         .reverse() // 新しい順
         .filter((item) => showDone || !doneSet.has(item.itemCode))
-        .filter((item) => {
-          if (currentFilter === "all") return true;
-          if (currentFilter === "sale") return item.onSale;
-          if (currentFilter.startsWith("genre:")) return item.genre === currentFilter.slice(6);
-          return item.source === currentFilter;
-        });
+        .filter(matchesFilter);
 
       if (visible.length === 0) {
         list.innerHTML = '<div class="empty">この条件に当てはまる投稿案はまだ無いよ。</div>';
@@ -416,8 +663,8 @@
                 ${reviewMeta ? " ・ " + reviewMeta : ""}
               </div>
               <div class="actions">
-                <a href="https://x.com/intent/post?text=${encodeURIComponent(item.tweetText)}" target="_blank" rel="noopener">
-                  <button type="button" class="btn-x">𝕏 で開く</button>
+                <a href="${xIntentUrl(item)}" target="_blank" rel="noopener" data-x-post>
+                  <button type="button" class="btn-x">𝕏 で投稿</button>
                 </a>
                 <button class="btn-room" data-action="room">🛋️ ROOM用にコピー</button>
                 <button class="btn-copy" data-action="copy">📋 コピー</button>
@@ -435,6 +682,11 @@
     }
 
     list.addEventListener("click", (e) => {
+      const xLink = e.target.closest("a[data-x-post]");
+      if (xLink) {
+        afterOpen(xLink.closest(".card").dataset.code);
+        return;
+      }
       const btn = e.target.closest("button[data-action]");
       if (!btn) return;
       const card = e.target.closest(".card");
@@ -471,11 +723,15 @@
       } else if (btn.dataset.action === "done") {
         doneSet.add(code);
         saveLocalDoneSet(doneSet);
+        if (pickedCode === code) pickNext();
+        renderPick();
         render();
         syncDone(code, "done");
       } else if (btn.dataset.action === "undo") {
         doneSet.delete(code);
         saveLocalDoneSet(doneSet);
+        if (!pickedCode) pickNext();
+        renderPick();
         render();
         syncDone(code, "undo");
       }
@@ -487,10 +743,14 @@
       tabs.querySelectorAll(".tab").forEach((t) => t.classList.remove("active"));
       tab.classList.add("active");
       currentFilter = tab.dataset.filter;
+      pickNext();
+      renderPick();
       render();
     });
 
     showDoneCheckbox.addEventListener("change", render);
+    pickNext();
+    renderPick();
     render();
   }
 
