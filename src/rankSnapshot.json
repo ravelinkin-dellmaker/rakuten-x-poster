@@ -1,92 +1,281 @@
 {
-  "kenkocom:11486973": {
-    "rank": 30
-  },
-  "kanidokoro:10002273": {
-    "rank": 29
-  },
-  "sweet-pet:10004793": {
-    "rank": 28
-  },
-  "soukaidrink:10014294": {
-    "rank": 27
-  },
-  "earth-contact:10000694": {
-    "rank": 26
-  },
-  "girls-web:10000279": {
-    "rank": 25
-  },
-  "shizennoyakata:10007292": {
-    "rank": 24
-  },
-  "wellsuppli:10000224": {
-    "rank": 23
-  },
-  "girls-web:10000083": {
-    "rank": 22
-  },
-  "hisamatsu:10000687": {
-    "rank": 21
-  },
-  "sweet-pet:10000177": {
-    "rank": 20
-  },
-  "netbaby:10023957": {
-    "rank": 19
-  },
-  "seikido:10000341": {
-    "rank": 18
-  },
-  "kireidelab:10000285": {
-    "rank": 17
-  },
-  "nuthyougo:10000672": {
-    "rank": 16
-  },
-  "book:22186546": {
-    "rank": 15
-  },
-  "senoppy:10000017": {
-    "rank": 14
-  },
-  "chillers:10000033": {
-    "rank": 13
-  },
-  "kenkocom:12079545": {
-    "rank": 12
-  },
-  "sawaicoffee-tea:10001136": {
-    "rank": 11
-  },
-  "bayeryakuhin:10000008": {
-    "rank": 10
-  },
-  "lypoc:10000018": {
-    "rank": 9
-  },
-  "kurashikenkou:10201844": {
-    "rank": 8
-  },
-  "kyunan:10020376": {
-    "rank": 7
-  },
-  "kenkocom:12148912": {
-    "rank": 6
-  },
-  "mizuomoi:10000002": {
-    "rank": 5
-  },
-  "kenkocom:11926289": {
-    "rank": 4
-  },
-  "lypoc:10000019": {
-    "rank": 3
-  },
-  "earth-contact:10000641": {
-    "rank": 2
-  },
-  "tvert:10000064": {
-    "rank": 1
+  "version": 2,
+  "genres": {
+    "100939": {
+      "ohora:10004243": {
+        "rank": 30
+      },
+      "tbsshopping:10007899": {
+        "rank": 29
+      },
+      "suntorywellness:10000653": {
+        "rank": 28
+      },
+      "tqslabo:10000582": {
+        "rank": 27
+      },
+      "loa-official:10000001": {
+        "rank": 26
+      },
+      "beautyforest2018:10002535": {
+        "rank": 25
+      },
+      "brandshiseido:10000124": {
+        "rank": 24
+      },
+      "jomalone:10000819": {
+        "rank": 23
+      },
+      "apr-japan:10001032": {
+        "rank": 22
+      },
+      "sk-ii:10003779": {
+        "rank": 21
+      },
+      "cr-lab:10000149": {
+        "rank": 20
+      },
+      "sakurap:10005223": {
+        "rank": 19
+      },
+      "brandshiseido:10000016": {
+        "rank": 18
+      },
+      "takami-labo:10000562": {
+        "rank": 17
+      },
+      "cleosbeaute:10000010": {
+        "rank": 16
+      },
+      "maybelline:10000336": {
+        "rank": 15
+      },
+      "mtgec-beauty:10002091": {
+        "rank": 14
+      },
+      "beautypark2017:10002719": {
+        "rank": 13
+      },
+      "rrassmarche:10000990": {
+        "rank": 12
+      },
+      "sk-ii:10003011": {
+        "rank": 11
+      },
+      "veramoreofficial:10000091": {
+        "rank": 10
+      },
+      "mycosmeticbox:10000939": {
+        "rank": 9
+      },
+      "supernice-store:10000012": {
+        "rank": 8
+      },
+      "attenir:10000252": {
+        "rank": 7
+      },
+      "apr-japan:10000839": {
+        "rank": 6
+      },
+      "vtcosmetic-official:10000829": {
+        "rank": 5
+      },
+      "marble-inc:10000798": {
+        "rank": 4
+      },
+      "rakutensokuhaimart:10040825": {
+        "rank": 3
+      },
+      "brighte-onlineshop:10000000": {
+        "rank": 2
+      },
+      "lovechrome:10000245": {
+        "rank": 1
+      }
+    },
+    "215783": {
+      "auc-printb:10001642": {
+        "rank": 30
+      },
+      "bunbougu-shibuya:10154555": {
+        "rank": 29
+      },
+      "biccamera:10667952": {
+        "rank": 28
+      },
+      "auc-garlic:10001487": {
+        "rank": 27
+      },
+      "thrive-store:10009980": {
+        "rank": 26
+      },
+      "kagitobouhan:10001550": {
+        "rank": 25
+      },
+      "biccamera:14388488": {
+        "rank": 24
+      },
+      "bonaventura-shop:10000341": {
+        "rank": 23
+      },
+      "p-tano:10664717": {
+        "rank": 22
+      },
+      "livingut:10173453": {
+        "rank": 21
+      },
+      "pupuhima:10054923": {
+        "rank": 20
+      },
+      "factory-direct:10000194": {
+        "rank": 19
+      },
+      "rakuten24:11279561": {
+        "rank": 18
+      },
+      "irisplaza-r:10163963": {
+        "rank": 17
+      },
+      "hobonichi:10001047": {
+        "rank": 16
+      },
+      "rakuten24:11148573": {
+        "rank": 15
+      },
+      "greenocean:10034640": {
+        "rank": 14
+      },
+      "tkhope:10002485": {
+        "rank": 13
+      },
+      "gsa-r3:10001141": {
+        "rank": 12
+      },
+      "hobonichi:10001046": {
+        "rank": 11
+      },
+      "toucher-home:10000264": {
+        "rank": 10
+      },
+      "orbtech:10000027": {
+        "rank": 9
+      },
+      "toucher-home:10000543": {
+        "rank": 8
+      },
+      "towel-kenkyujyo:10000006": {
+        "rank": 7
+      },
+      "auc-epsomsalt:10000222": {
+        "rank": 6
+      },
+      "shaddy:10422410": {
+        "rank": 5
+      },
+      "rakutensokuhaimart:10040899": {
+        "rank": 4
+      },
+      "towel-kenkyujyo:10000002": {
+        "rank": 3
+      },
+      "rakuten24:11128644": {
+        "rank": 2
+      },
+      "kinshou:10001060": {
+        "rank": 1
+      }
+    },
+    "562637": {
+      "leapgrow:10000267": {
+        "rank": 30
+      },
+      "leapgrow:10000735": {
+        "rank": 29
+      },
+      "baieitenfashionnigou:10000205": {
+        "rank": 28
+      },
+      "celetown:10000059": {
+        "rank": 27
+      },
+      "a-price:11213026": {
+        "rank": 26
+      },
+      "roomy:10015766": {
+        "rank": 25
+      },
+      "leapgrow:10000646": {
+        "rank": 24
+      },
+      "ebest:12859831": {
+        "rank": 23
+      },
+      "kirala-ec:10000080": {
+        "rank": 22
+      },
+      "gas:10019226": {
+        "rank": 21
+      },
+      "bioprogramming:10000136": {
+        "rank": 20
+      },
+      "bruno-official:10000290": {
+        "rank": 19
+      },
+      "delonghi:10002657": {
+        "rank": 18
+      },
+      "a-price:10423611": {
+        "rank": 17
+      },
+      "mtgec-beauty:10002632": {
+        "rank": 16
+      },
+      "a-price:10783843": {
+        "rank": 15
+      },
+      "panasonic-store:10002131": {
+        "rank": 14
+      },
+      "bruno-official:10000325": {
+        "rank": 13
+      },
+      "dainichi-webshop:10001595": {
+        "rank": 12
+      },
+      "zojirushi-direct:10000155": {
+        "rank": 11
+      },
+      "panasonic-store:10002000": {
+        "rank": 10
+      },
+      "psychicreader:10000140": {
+        "rank": 9
+      },
+      "dyson:10002132": {
+        "rank": 8
+      },
+      "mtgec-beauty:10002142": {
+        "rank": 7
+      },
+      "vesync:10000022": {
+        "rank": 6
+      },
+      "marry-gift:10106610": {
+        "rank": 5
+      },
+      "tansu:10057911": {
+        "rank": 4
+      },
+      "ulike-store:10000046": {
+        "rank": 3
+      },
+      "roomy:10018139": {
+        "rank": 2
+      },
+      "shark:10000421": {
+        "rank": 1
+      }
+    }
   }
 }
