@@ -169,6 +169,15 @@
     border: 1px solid var(--border);
     color: var(--text-sub);
   }
+  .btn-skip, .btn-pick-skip {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--accent);
+  }
+  .badge-state {
+    background: var(--border);
+    color: var(--text);
+  }
   .btn-undo {
     background: transparent;
     border: 1px solid var(--border);
@@ -292,11 +301,13 @@
   }
   .pick-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
   }
   .pick-actions[hidden] { display: none; }
+  .pick-actions .btn-pick-skip { color: var(--accent); }
   .btn-post {
-    flex: 1;
+    flex: 1 1 100%;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -309,6 +320,7 @@
     border-radius: 999px;
   }
   .btn-shuffle {
+    flex: 1;
     background: transparent;
     border: 1px solid var(--border);
     color: var(--text);
@@ -348,7 +360,7 @@
 <header>
   <div>
     <h1>🏆 楽天おすすめ投稿ボード</h1>
-    <div class="sub">「𝕏 で投稿する」→ Xの画面で「ポスト」を押すだけ。投稿済みの印は自動で付くよ(スマホ・PC間で共有)。ROOMは「🛋️ ROOM用にコピー」→ROOMアプリに貼り付けて、「投稿済みにする」を押してね</div>
+    <div class="sub">「𝕏 で投稿する」→ Xの画面で「ポスト」を押すだけ。投稿済みの印は自動で付くよ(スマホ・PC間で共有)。載せたくない商品は「🚫 投稿しない」で消せるよ。ROOMは「🛋️ ROOM用にコピー」→ROOMアプリに貼り付けて、「投稿済みにする」を押してね</div>
   </div>
   <a class="btn-dashboard" href="https://affiliate.rakuten.co.jp/report/" target="_blank" rel="noopener">📊 成果を見る</a>
 </header>
@@ -372,16 +384,17 @@
   <div class="pick-actions" id="pickActions">
     <a class="btn-post" id="pickPost" href="#" target="_blank" rel="noopener">𝕏 で投稿する</a>
     <button type="button" class="btn-shuffle" id="pickShuffle">🎲 ほかの商品</button>
+    <button type="button" class="btn-shuffle btn-pick-skip" id="pickSkip">🚫 投稿しない</button>
   </div>
 </section>
 
 <div class="toast" id="toast" hidden>
-  <span>✅ 投稿済みにしたよ</span>
+  <span id="toastText">✅ 投稿済みにしたよ</span>
   <button type="button" id="toastUndo">↩️ 戻す</button>
 </div>
 
 <div class="toggle-done">
-  <label><input type="checkbox" id="showDone" /> 投稿済みも表示</label>
+  <label><input type="checkbox" id="showDone" /> 投稿済み・投稿しないも表示</label>
 </div>
 
 <main id="list">
@@ -507,6 +520,14 @@
       return item.source === currentFilter;
     }
 
+    // ---- 投稿済み・投稿しない ----
+    // どちらも同じ共有の記録(DONE_API)に入れる。投稿しないものは「skip:商品コード」で区別する
+    // (毎晩の補充でも、この印の付いた商品は選ばない。src/index.js)
+    const SKIP_PREFIX = "skip:";
+    const isPosted = (code) => doneSet.has(code);
+    const isSkipped = (code) => doneSet.has(SKIP_PREFIX + code);
+    const isHandled = (code) => isPosted(code) || isSkipped(code);
+
     // ---- おまかせ投稿 ----
     const pickTitle = document.getElementById("pickTitle");
     const pickCount = document.getElementById("pickCount");
@@ -514,15 +535,17 @@
     const pickActions = document.getElementById("pickActions");
     const pickPost = document.getElementById("pickPost");
     const pickShuffle = document.getElementById("pickShuffle");
+    const pickSkip = document.getElementById("pickSkip");
     const toast = document.getElementById("toast");
+    const toastText = document.getElementById("toastText");
     const toastUndo = document.getElementById("toastUndo");
     let pickedCode = null;
     let lastGenre = null; // 前に投稿したジャンル(同じジャンルが続かないようにする)
-    let lastDoneCode = null;
+    let lastMark = null; // 戻すための記録 { key, code }
     let toastTimer = null;
 
     function pickCandidates() {
-      return pool.filter((item) => !doneSet.has(item.itemCode) && matchesFilter(item));
+      return pool.filter((item) => !isHandled(item.itemCode) && matchesFilter(item));
     }
 
     // まだ投稿していない商品からランダムに1つ。「すべて」のときは、まずジャンルを
@@ -575,27 +598,49 @@
       `;
     }
 
-    // Xの投稿画面を開いたら投稿済みにする(下に「戻す」を出す)
-    function markPosted(code) {
-      if (doneSet.has(code)) return;
-      doneSet.add(code);
-      saveLocalDoneSet(doneSet);
-      syncDone(code, "done");
-      const entry = pool.find((p) => p.itemCode === code);
-      lastGenre = entry?.genre || "other";
-      lastDoneCode = code;
+    function showToast(message) {
+      toastText.textContent = message;
       toast.hidden = false;
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => { toast.hidden = true; }, 8000);
     }
 
+    // 投稿済み・投稿しないの印を付ける(下に「戻す」を出す)
+    function mark(code, kind) {
+      const key = kind === "skip" ? SKIP_PREFIX + code : code;
+      if (isHandled(code)) return false;
+      doneSet.add(key);
+      saveLocalDoneSet(doneSet);
+      syncDone(key, "done");
+      if (kind === "posted") {
+        const entry = pool.find((p) => p.itemCode === code);
+        lastGenre = entry?.genre || "other";
+      }
+      lastMark = { key, code };
+      showToast(kind === "skip" ? "🚫 投稿しないにしたよ" : "✅ 投稿済みにしたよ");
+      return true;
+    }
+
+    function unmark(code) {
+      for (const key of [code, SKIP_PREFIX + code]) {
+        if (!doneSet.has(key)) continue;
+        doneSet.delete(key);
+        syncDone(key, "undo");
+      }
+      saveLocalDoneSet(doneSet);
+    }
+
+    function refresh() {
+      if (!pickedCode || isHandled(pickedCode)) pickNext();
+      renderPick();
+      render();
+    }
+
     // リンクの移動先が決まったあとで画面を書き換える(押した瞬間に書き換えると、別の商品が開いてしまうため)
     function afterOpen(code) {
       setTimeout(() => {
-        markPosted(code);
-        if (pickedCode === code || doneSet.has(pickedCode)) pickNext();
-        renderPick();
-        render();
+        mark(code, "posted");
+        refresh();
       }, 300);
     }
 
@@ -608,14 +653,19 @@
       renderPick();
     });
 
+    pickSkip.addEventListener("click", () => {
+      if (!pickedCode) return;
+      mark(pickedCode, "skip");
+      refresh();
+    });
+
     toastUndo.addEventListener("click", () => {
-      if (!lastDoneCode) return;
-      doneSet.delete(lastDoneCode);
-      saveLocalDoneSet(doneSet);
-      syncDone(lastDoneCode, "undo");
-      const back = pool.find((p) => p.itemCode === lastDoneCode);
-      if (back && matchesFilter(back)) pickedCode = lastDoneCode;
-      lastDoneCode = null;
+      if (!lastMark) return;
+      const { code } = lastMark;
+      unmark(code);
+      const back = pool.find((p) => p.itemCode === code);
+      if (back && matchesFilter(back)) pickedCode = code;
+      lastMark = null;
       toast.hidden = true;
       renderPick();
       render();
@@ -626,7 +676,7 @@
       const visible = pool
         .slice()
         .reverse() // 新しい順
-        .filter((item) => showDone || !doneSet.has(item.itemCode))
+        .filter((item) => showDone || !isHandled(item.itemCode))
         .filter(matchesFilter);
 
       if (visible.length === 0) {
@@ -635,7 +685,8 @@
       }
 
       list.innerHTML = visible.map((item) => {
-        const isDone = doneSet.has(item.itemCode);
+        const skipped = isSkipped(item.itemCode);
+        const handled = isHandled(item.itemCode);
         const img = item.image
           ? `<img src="${escapeHtml(item.image)}" alt="" loading="lazy" />`
           : `<div style="width:84px;height:84px;border-radius:10px;background:var(--border);flex-shrink:0;"></div>`;
@@ -647,12 +698,13 @@
           : item.source === "tcg" ? '<span class="badge badge-tcg">🃏 TCG新着</span>'
           : '<span class="badge badge-ranking">🏆 ランキング</span>';
         const badges = [
+          handled ? `<span class="badge badge-state">${skipped ? "🚫 投稿しない" : "✅ 投稿済み"}</span>` : "",
           genreBadge,
           item.source === "trending" ? '<span class="badge badge-trending">📈 急上昇</span>' : "",
           item.onSale ? `<span class="badge badge-sale">🔥 ${escapeHtml(item.saleLabel || "セール中")}</span>` : "",
         ].filter(Boolean).join("");
         return `
-          <div class="card ${isDone ? "done" : ""}" data-code="${escapeHtml(item.itemCode)}">
+          <div class="card ${handled ? "done" : ""}" data-code="${escapeHtml(item.itemCode)}">
             ${img}
             <div class="card-body">
               <div class="badges">${badges}</div>
@@ -663,6 +715,7 @@
                 ${reviewMeta ? " ・ " + reviewMeta : ""}
               </div>
               <div class="actions">
+                ${skipped ? "" : `
                 <a href="${xIntentUrl(item)}" target="_blank" rel="noopener" data-x-post>
                   <button type="button" class="btn-x">𝕏 で投稿</button>
                 </a>
@@ -670,10 +723,11 @@
                 <button class="btn-copy" data-action="copy">📋 コピー</button>
                 <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener">
                   <button type="button" class="btn-done" style="background:transparent;">🔗 リンクを開く</button>
-                </a>
-                ${isDone
+                </a>`}
+                ${handled
                   ? `<button class="btn-undo" data-action="undo">↩️ 戻す</button>`
-                  : `<button class="btn-done" data-action="done">✅ 投稿済みにする</button>`}
+                  : `<button class="btn-done" data-action="done">✅ 投稿済みにする</button>
+                     <button class="btn-skip" data-action="skip">🚫 投稿しない</button>`}
               </div>
             </div>
           </div>
@@ -721,19 +775,18 @@
           alert(roomText);
         });
       } else if (btn.dataset.action === "done") {
-        doneSet.add(code);
-        saveLocalDoneSet(doneSet);
-        if (pickedCode === code) pickNext();
-        renderPick();
-        render();
-        syncDone(code, "done");
+        mark(code, "posted");
+        refresh();
+      } else if (btn.dataset.action === "skip") {
+        mark(code, "skip");
+        refresh();
       } else if (btn.dataset.action === "undo") {
-        doneSet.delete(code);
-        saveLocalDoneSet(doneSet);
-        if (!pickedCode) pickNext();
-        renderPick();
-        render();
-        syncDone(code, "undo");
+        unmark(code);
+        if (lastMark?.code === code) {
+          lastMark = null;
+          toast.hidden = true;
+        }
+        refresh();
       }
     });
 

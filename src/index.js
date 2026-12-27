@@ -48,7 +48,25 @@ function normalizeSnapshot(raw) {
   return { version: 2, genres: {} };
 }
 
+// ボードで「🚫 投稿しない」にした商品は「skip:商品コード」として共有の記録に入っている
+const SKIP_PREFIX = "skip:";
+
+async function loadSkippedCodes(doneApi) {
+  if (!doneApi) return new Set();
+  try {
+    const res = await fetch(doneApi, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const list = await res.json();
+    return new Set(list.filter((c) => typeof c === "string" && c.startsWith(SKIP_PREFIX)).map((c) => c.slice(SKIP_PREFIX.length)));
+  } catch (err) {
+    // 読めない日は除外なしで続ける（ボードの表示では投稿しないものは出ない）
+    console.warn("「投稿しない」の記録を読めませんでした:", err.message);
+    return new Set();
+  }
+}
+
 const DEFAULT_CONFIG = {
+  doneApi: "",
   period: "realtime",
   historySize: 150,
   referer: "https://x.com/",
@@ -70,6 +88,8 @@ async function main() {
   const existingPool = await loadJson(poolPath, []);
   const previousSnapshot = normalizeSnapshot(await loadJson(snapshotPath, {}));
   const nextSnapshot = { version: 2, genres: { ...previousSnapshot.genres } };
+  const skippedCodes = await loadSkippedCodes(config.doneApi);
+  if (skippedCodes.size > 0) console.log(`「投稿しない」にした商品 ${skippedCodes.size}件は選びません`);
 
   const dryRun = process.env.DRY_RUN === "true";
   const geminiApiKey = process.env.GEMINI_API_KEY;
@@ -125,6 +145,7 @@ async function main() {
     const unique = [...new Map(items.map((item) => [item.itemCode, item])).values()];
     const safe = [];
     for (const item of unique) {
+      if (skippedCodes.has(item.itemCode)) continue;
       const result = checkItem(item);
       if (result.safe) safe.push(item);
       else console.log(`  除外(${result.reason}): ${item.itemName.slice(0, 40)}`);
@@ -178,7 +199,8 @@ async function main() {
       try {
         const items = await searchItems({ ...auth, keyword, sort: "-updateTimestamp", hits: 10 });
         const fresh = items.find(
-          (item) => checkItem(item).safe && !seen.has(item.itemCode) && !pickedCodes.has(item.itemCode)
+          (item) =>
+            checkItem(item).safe && !seen.has(item.itemCode) && !pickedCodes.has(item.itemCode) && !skippedCodes.has(item.itemCode)
         );
         if (!fresh) continue;
         const label = tcgConfig.genreLabel || "トレカ新着";
@@ -202,10 +224,11 @@ async function main() {
   } else {
     await writeFile(snapshotPath, JSON.stringify(nextSnapshot, null, 2) + "\n", "utf-8");
 
-    // 前からある投稿案のうち、危ない商品・紹介文の無いもの・使えない言葉の入った紹介文は外す
-    const keepExisting = (entry) => entry.comment && isSafeName(entry.name) && checkComment(entry.comment).ok;
+    // 前からある投稿案のうち、危ない商品・紹介文の無いもの・使えない言葉の入った紹介文・「投稿しない」にした物は外す
+    const keepExisting = (entry) =>
+      entry.comment && isSafeName(entry.name) && checkComment(entry.comment).ok && !skippedCodes.has(entry.itemCode);
     const removed = existingPool.filter((entry) => !keepExisting(entry));
-    if (removed.length > 0) console.log(`前の投稿案から ${removed.length}件を外しました（危ない商品・紹介文なし など）`);
+    if (removed.length > 0) console.log(`前の投稿案から ${removed.length}件を外しました（危ない商品・紹介文なし・投稿しない など）`);
     const updatedPool = mergePool(existingPool, allNew, config.maxPoolDisplay, keepExisting);
     await mkdir(path.dirname(poolPath), { recursive: true });
     await writeFile(poolPath, JSON.stringify(updatedPool, null, 2) + "\n", "utf-8");

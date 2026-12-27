@@ -1,4 +1,5 @@
 {
+  "doneApi": "https://rakuten-x-poster-done-api.dellmaker.workers.dev/done",
   "period": "realtime",
   "historySize": 150,
   "referer": "https://x.com/",
